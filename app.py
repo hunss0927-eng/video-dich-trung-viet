@@ -182,6 +182,18 @@ def get_video_codec(path):
     return out.decode().strip()
 
 
+def make_video_preview(video_path, preview_path, seconds=8):
+    """Tạo bản xem trước nhỏ để không nạp toàn bộ video lớn vào RAM của Streamlit."""
+    if os.path.exists(preview_path) and os.path.getsize(preview_path) > 0:
+        return preview_path
+    run_cmd(["ffmpeg", "-y", "-ss", "0", "-i", video_path, "-t", str(seconds),
+             "-vf", "scale='min(480,iw)':-2", "-map", "0:v:0", "-map", "0:a?",
+             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "32",
+             "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-movflags", "+faststart",
+             preview_path])
+    return preview_path
+
+
 def extract_audio(video_path, audio_path):
     """Tách âm thanh mono 16 kHz: nhẹ nên upload và xử lý nhanh."""
     if not has_audio_stream(video_path):
@@ -1129,7 +1141,12 @@ def main():
             st.stop()
 
     workdir, video_path, total = st.session_state.workdir, st.session_state.video_path, st.session_state.total
-    st.video(video_path)
+    try:
+        preview_path = make_video_preview(video_path, os.path.join(workdir, "input_preview.mp4"))
+        st.video(preview_path)
+        st.caption("Bản xem trước 8 giây, giảm chất lượng để tiết kiệm bộ nhớ máy chủ.")
+    except Exception as e:  # noqa: BLE001
+        st.warning(f"Không tạo được bản xem trước; video gốc vẫn sẵn sàng xử lý: {e}")
     m1, m2, m3 = st.columns(3)
     m1.metric("Thời lượng", f"{total / 60:.1f} phút")
     m2.metric("Dung lượng", f"{uploaded.size / (1024 * 1024):.1f} MB")
@@ -1270,7 +1287,13 @@ def main():
     result = st.session_state.get("result")
     if result:
         st.subheader("🎉 Video sau khi lồng tiếng:")
-        st.video(result["path"])
+        try:
+            result_preview = make_video_preview(
+                result["path"], os.path.join(st.session_state.workdir, "output_preview.mp4"))
+            st.video(result_preview)
+            st.caption("Bản xem trước 8 giây. Tải tệp đầy đủ bên dưới.")
+        except Exception as e:  # noqa: BLE001
+            st.warning(f"Không tạo được bản xem trước; tệp kết quả vẫn có thể tải xuống: {e}")
         stats = result["stats"]
         if stats.get("failed"):
             st.warning(f"{stats['failed']} đoạn không tạo được giọng nên bị bỏ trống. "
