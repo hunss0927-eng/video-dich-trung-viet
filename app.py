@@ -937,11 +937,25 @@ def main():
     st.caption("Tải video · Dịch lời thoại · Chỉnh bản dịch · Tạo giọng và xuất video")
     st.markdown("""
         <style>
-        .block-container {max-width: 1480px; padding-top: 1.7rem; padding-bottom: 3rem;}
-        [data-testid="stSidebar"] {min-width: 340px;}
-        div[data-testid="stMetric"] {background: linear-gradient(135deg, rgba(69,123,157,.12), rgba(42,157,143,.09)); padding: 14px; border: 1px solid rgba(69,123,157,.14); border-radius: 14px;}
-        div.stButton > button[kind="primary"] {border-radius: 10px; min-height: 2.8rem; font-weight: 650;}
-        div[data-testid="stFileUploader"] {border-radius: 12px;}
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap');
+        :root { --ink:#17243b; --muted:#64748b; --teal:#0f9f91; --blue:#2563eb; }
+        html, body, [class*="css"] {font-family:'DM Sans', 'Segoe UI', sans-serif;}
+        [data-testid="stAppViewContainer"] {background: radial-gradient(ellipse at 8% 0%, rgba(45,212,191,.12), transparent 34%), radial-gradient(ellipse at 96% 8%, rgba(96,165,250,.13), transparent 30%), #f5f8fc; color:var(--ink);}
+        [data-testid="stHeader"] {background:rgba(245,248,252,.78);}
+        .block-container {max-width: 1440px; padding-top: 2.2rem; padding-bottom: 4rem;}
+        h1, h2, h3 {font-family:'Manrope','DM Sans',sans-serif !important; color:#14243c; letter-spacing:-.035em;}
+        h1 {font-size:clamp(2rem,4vw,3rem) !important; font-weight:800 !important;}
+        [data-testid="stCaptionContainer"] {color:#5c6b82; font-size:1rem;}
+        [data-testid="stSidebar"] {min-width:340px; background:linear-gradient(180deg,#eef5fa 0%,#f7f9fc 100%); border-right:1px solid #dce6ef;}
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {font-size:1.2rem;}
+        div[data-testid="stMetric"] {background:linear-gradient(135deg,#fff,rgba(235,249,247,.94)); padding:16px 18px; border:1px solid #dce9ed; border-radius:16px; box-shadow:0 8px 24px rgba(26,54,82,.05);}
+        div.stButton > button {border-radius:12px; min-height:2.75rem; font-weight:650; transition:all .18s ease; border-color:#d5e0ea;}
+        div.stButton > button[kind="primary"] {background:linear-gradient(110deg,#0f9f91,#1483c5); border:0; color:white; box-shadow:0 8px 18px rgba(15,159,145,.2);}
+        div.stButton > button:hover {transform:translateY(-1px); border-color:#0f9f91;}
+        div[data-testid="stFileUploader"] {border-radius:14px; background:rgba(255,255,255,.72);}
+        div[data-testid="stExpander"], div[data-testid="stAlert"] {border-radius:14px;}
+        [data-testid="stVerticalBlockBorderWrapper"] {border-radius:16px;}
+        @media (max-width:700px) {.block-container{padding:1.2rem 1rem 2rem;} [data-testid="stSidebar"]{min-width:unset;}}
         </style>
     """, unsafe_allow_html=True)
     with st.expander("🧭 Hướng dẫn nhanh", expanded=False):
@@ -1244,4 +1258,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
