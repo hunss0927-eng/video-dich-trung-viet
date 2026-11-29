@@ -816,17 +816,27 @@ def build_dub_track(segments, seg_paths, total, max_speed, out_wav):
     return {"sped_up": sped_up, "max_delay": max_delay}
 
 
-def merge_audio_video(video_path, dub_wav, out_path, bg_volume=0.0, keep_original=True, voice_volume=1.0):
-    """Ghép giọng lồng tiếng vào video. bg_volume > 0 giữ lại tiếng gốc ở mức nhỏ."""
+def merge_audio_video(video_path, dub_wav, out_path, bg_volume=0.0, keep_original=True,
+                      voice_volume=1.0, music_path=None, music_volume=0.2):
+    """Mix giọng đọc với tiếng gốc tùy chọn và nhạc nền tùy chọn."""
+    keep_source = keep_original and has_audio_stream(video_path)
     cmd = ["ffmpeg", "-y", "-i", video_path, "-i", dub_wav]
-    if keep_original and has_audio_stream(video_path):
-        fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
-        graph = (f"[0:a]volume={bg_volume:.2f},{fmt}[bg];[1:a]volume={voice_volume:.2f},{fmt}[vo];"
-                 "[vo][bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
-        cmd += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]"]
-    else:
-        cmd += ["-map", "0:v:0", "-map", "1:a:0"]
-        cmd += ["-af", f"volume={voice_volume:.2f}"]
+    music_index = None
+    if music_path:
+        cmd += ["-stream_loop", "-1", "-i", music_path]
+        music_index = 2
+
+    fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
+    filters = [f"[1:a]volume={voice_volume:.2f},{fmt}[vo]"]
+    labels = ["[vo]"]
+    if keep_source:
+        filters.append(f"[0:a]volume={bg_volume:.2f},{fmt}[bg]")
+        labels.append("[bg]")
+    if music_index is not None:
+        filters.append(f"[{music_index}:a]volume={music_volume:.2f},{fmt}[music]")
+        labels.append("[music]")
+    filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0[a]")
+    cmd += ["-filter_complex", ";".join(filters), "-map", "0:v:0", "-map", "[a]"]
     if get_video_codec(video_path) == "h264":  # copy nếu đã là H.264, nếu không mã hóa lại cho chạy được trên web
         cmd += ["-c:v", "copy"]
     else:
@@ -1258,5 +1268,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
