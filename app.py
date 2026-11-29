@@ -778,48 +778,46 @@ def translate_audio(audio_path, total, api_key, chain, src, dst, glossary, workd
 # Ghép giọng đọc vào đúng mốc thời gian
 # ----------------------------------------------------------------------------
 def build_dub_track(segments, seg_paths, total, max_speed, out_wav):
-    """
-    Đặt từng đoạn giọng đọc vào đúng thời điểm trên một track dài bằng video.
-    Đoạn đọc dài hơn khoảng trống cho phép sẽ được tăng tốc (tối đa max_speed);
-    nếu vẫn dài thì đẩy lùi đoạn kế tiếp một chút để không chồng tiếng.
-    """
-    # Ghi WAV theo từng block để video nhiều giờ không cần giữ toàn bộ track trong RAM.
+    """Đặt câu theo timestamp gốc, căn tốc độ trong slot và chặn trễ cộng dồn."""
     total_samples = int(total * SAMPLE_RATE)
     block_samples = SAMPLE_RATE * 10
-    dtype = np.int16
     track_file = out_wav + ".pcm"
     with open(track_file, "wb") as f:
-        zero_block = np.zeros(block_samples, dtype=dtype)
+        zero_block = np.zeros(block_samples, dtype=np.int16)
         left = total_samples
         while left:
-            n = min(left, block_samples)
+            n = min(block_samples, left)
             f.write(zero_block[:n].tobytes())
             left -= n
-    gap = int(0.08 * SAMPLE_RATE)
-    cursor, sped_up, max_delay = 0, 0, 0.0
 
+    gap = int(0.08 * SAMPLE_RATE)
+    cursor, sped_up, max_delay, truncated = 0, 0, 0.0, 0
     for i, (seg, path) in enumerate(zip(segments, seg_paths)):
         if path is None:
             continue
         pcm = decode_pcm(path)
         if len(pcm) == 0:
             continue
-        wanted = int(seg["start"] * SAMPLE_RATE)
-        start = max(wanted, cursor)
-        next_start = (int(segments[i + 1]["start"] * SAMPLE_RATE)
+
+        wanted = max(0, int(float(seg["start"]) * SAMPLE_RATE))
+        next_start = (int(float(segments[i + 1]["start"]) * SAMPLE_RATE)
                       if i + 1 < len(segments) else total_samples)
-        slot = next_start - start - gap
-        if len(pcm) > slot:
-            speed = max_speed if slot < 1 else min(len(pcm) / slot, max_speed)
+        # Mỗi câu giữ mốc thời gian của nó; câu trước không được đẩy các câu sau trễ.
+        start = max(wanted, min(cursor, wanted + gap))
+        slot = max(0, min(total_samples, next_start) - start - gap)
+        if len(pcm) > slot and slot > 0:
+            speed = min(len(pcm) / slot, max_speed)
             if speed > 1.02:
                 pcm = decode_pcm(path, speed)
                 sped_up += 1
+        if len(pcm) > slot:
+            # Giữ timeline chính xác thay vì để phần dư làm trễ toàn bộ video.
+            pcm = pcm[:slot]
+            truncated += 1
         end = min(start + len(pcm), total_samples)
         if end > start:
-            # Mix in small blocks and saturate each write; avoids huge int32 allocations.
             with open(track_file, "r+b") as f:
-                pos = start
-                offset = 0
+                pos, offset = start, 0
                 while pos < end:
                     n = min(block_samples, end - pos)
                     f.seek(pos * 2)
@@ -829,7 +827,7 @@ def build_dub_track(segments, seg_paths, total, max_speed, out_wav):
                     f.write(mixed.tobytes())
                     pos += n
                     offset += n
-        cursor = end + gap
+        cursor = min(total_samples, end + gap)
         max_delay = max(max_delay, (start - wanted) / SAMPLE_RATE)
 
     with wave.open(out_wav, "wb") as w:
@@ -843,7 +841,7 @@ def build_dub_track(segments, seg_paths, total, max_speed, out_wav):
                     break
                 w.writeframesraw(block)
     os.remove(track_file)
-    return {"sped_up": sped_up, "max_delay": max_delay}
+    return {"sped_up": sped_up, "max_delay": max_delay, "truncated": truncated}
 
 
 def merge_audio_video(video_path, dub_wav, out_path, bg_volume=0.0, keep_original=True,
@@ -1279,6 +1277,8 @@ def main():
                        "Bấm bước 2 lại để thử lần nữa.")
         if stats.get("fallback"):
             st.info(f"{stats['fallback']} đoạn dùng giọng dự phòng (gTTS) vì Edge-TTS bị lỗi.")
+        if stats.get("truncated"):
+            st.warning(f"{stats['truncated']} đoạn lời đọc dài quá slot nên đã cắt phần dư để giữ đúng mốc thời gian và tránh trễ dây chuyền. Hãy rút gọn các câu dài trong bảng dịch rồi tạo video lại.")
         if stats["max_delay"] > 1.5:
             st.info(f"Một số đoạn dịch đọc dài hơn lời thoại gốc nên bị trễ tối đa {stats['max_delay']:.1f}s. "
                     "Hãy rút gọn các câu dài trong bảng dịch rồi bấm bước 2 lại.")
@@ -1298,6 +1298,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 
