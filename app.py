@@ -625,7 +625,10 @@ def _file_state(f):
     return getattr(getattr(f, "state", None), "name", None)
 
 
-def upload_and_wait(client, path):
+def upload_and_wait(client, path, progress=None, progress_start=0.0, progress_end=0.0, chunk_label=""):
+    """Upload và báo tiến độ khi Gemini đang xử lý tệp audio."""
+    if progress:
+        progress(progress_start, f"{chunk_label}: đang tải audio lên Gemini...")
     err = None
     for attempt in range(3):
         try:
@@ -639,10 +642,16 @@ def upload_and_wait(client, path):
     else:
         raise err
     waited = 0
-    while _file_state(f) == "PROCESSING" and waited < 900:  # file dài cần thời gian xử lý lâu hơn
+    last_update = -10
+    while _file_state(f) == "PROCESSING" and waited < 900:
         time.sleep(2)
         waited += 2
         f = client.files.get(name=f.name)
+        if progress and waited - last_update >= 10:
+            fraction = min(waited / 900, 1.0)
+            value = progress_start + (progress_end - progress_start) * fraction
+            progress(value, f"{chunk_label}: Gemini đang chuẩn bị audio ({waited // 60} phút {waited % 60:02d} giây)...")
+            last_update = waited
     if _file_state(f) == "FAILED":
         raise RuntimeError("Gemini không xử lý được file âm thanh.")
     if _file_state(f) == "PROCESSING":
@@ -670,8 +679,9 @@ def _is_gemini3(model):
     return bool(m) and int(m.group(1)) >= 3
 
 
-def translate_chunk(client, uploaded, chain, prompt, chunk_dur):
-    """Thử lần lượt từng model; tự thử lại khi quá tải / hết quota / trả lời hỏng."""
+def translate_chunk(client, uploaded, chain, prompt, chunk_dur, progress=None,
+                    progress_value=0.0, chunk_label=""):
+    """Thử model lần lượt và hiển thị model/lần thử đang xử lý."""
     plans = []
     for m in chain:
         if _is_gemini3(m):
@@ -683,6 +693,9 @@ def translate_chunk(client, uploaded, chain, prompt, chunk_dur):
             continue
         for attempt in range(2):
             try:
+                if progress:
+                    progress(progress_value,
+                             f"{chunk_label}: đang chờ {model} trả kết quả (lần {attempt + 1}/2, giới hạn 3 phút)...")
                 resp = client.models.generate_content(
                     model=model, contents=[uploaded, prompt], config=make_config(thinking))
                 if not resp.text:
@@ -691,56 +704,72 @@ def translate_chunk(client, uploaded, chain, prompt, chunk_dur):
             except Exception as e:  # noqa: BLE001
                 last_err = e
                 code = getattr(e, "code", None)
+                if "timeout" in type(e).__name__.lower():
+                    raise TimeoutError(f"Gemini quá thời hạn chờ khi dịch {chunk_label}. Hãy thử lại sau hoặc dùng đoạn video ngắn hơn.") from e
                 if code == 401 or (code == 400 and "api key" in str(e).lower()):
                     raise
                 if code in RETRY_CODES and attempt == 0:
                     time.sleep(6)
                     continue
-                if code is None and attempt == 0:  # JSON hỏng / rỗng: thử lại một lần
+                if code is None and attempt == 0:
                     continue
                 if code in SWITCH_CODES:
-                    skipped.add(model)  # model này hết quota / không có -> bỏ qua
+                    skipped.add(model)
                 break
     raise last_err
 
 
 def translate_audio(audio_path, total, api_key, chain, src, dst, glossary, workdir, progress,
                     deepseek_client=None, deepseek_model=None):
-    client = genai.Client(api_key=api_key)
+    # Bound upload and generation requests so the app reports a timeout instead of waiting indefinitely.
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=180_000))
     mids = silence_midpoints(audio_path) if total > CHUNK_SECONDS * 1.4 else []
     chunks = plan_chunks(total, mids)
     all_segs, used, previous = [], [], []
     for i, (cs, ce) in enumerate(chunks):
-        progress(0.08 + 0.9 * i / len(chunks),
-                 f"Gemini đang nghe & dịch phần {i + 1}/{len(chunks)}...")
+        chunk_label = f"Phần {i + 1}/{len(chunks)}"
+        chunk_start = 0.08 + 0.9 * i / len(chunks)
+        chunk_end = 0.08 + 0.9 * (i + 1) / len(chunks)
+        progress(chunk_start, f"{chunk_label}: bắt đầu xử lý audio...")
         part = audio_path
         if len(chunks) > 1:
             part = os.path.join(workdir, f"chunk_{i:03d}.mp3")
+            progress(chunk_start + (chunk_end - chunk_start) * 0.08,
+                     f"{chunk_label}: đang cắt audio ({ce - cs:.0f} giây)...")
             cut_audio(audio_path, cs, ce - cs, part)
-        uploaded = upload_and_wait(client, part)
+        uploaded = upload_and_wait(
+            client, part, progress,
+            chunk_start + (chunk_end - chunk_start) * 0.12,
+            chunk_start + (chunk_end - chunk_start) * 0.52,
+            chunk_label,
+        )
         try:
             prompt = build_prompt(src, dst, glossary, previous, transcribe_only=deepseek_client is not None)
-            segs, model = translate_chunk(client, uploaded, chain, prompt, ce - cs)
+            progress(chunk_start + (chunk_end - chunk_start) * 0.58,
+                     f"{chunk_label}: audio sẵn sàng; đang gửi yêu cầu dịch...")
+            segs, model = translate_chunk(
+                client, uploaded, chain, prompt, ce - cs, progress,
+                chunk_start + (chunk_end - chunk_start) * 0.62, chunk_label,
+            )
         finally:
-            try:  # luôn xóa file trên server Gemini
+            try:
                 client.files.delete(name=uploaded.name)
             except Exception:  # noqa: BLE001
                 pass
-        chain = [model, *[m for m in chain if m != model]]  # lần sau dùng ngay model đã chạy được
+        chain = [model, *[m for m in chain if m != model]]
         if model not in used:
             used.append(model)
-        for s in segs:
-            s["start"] = round(s["start"] + cs, 2)
-            s["end"] = round(s["end"] + cs, 2)
+        for seg in segs:
+            seg["start"] = round(seg["start"] + cs, 2)
+            seg["end"] = round(seg["end"] + cs, 2)
         all_segs += segs
-        previous = [s["text"] for s in segs[-4:]]
+        previous = [seg["text"] for seg in segs[-4:]]
     if deepseek_client is not None:
         progress(0.94, "DeepSeek đang dịch bản chép lời và giữ nguyên mốc thời gian...")
         all_segs = translate_with_deepseek(deepseek_client, deepseek_model, all_segs, dst)
     if not all_segs:
-        raise ValueError("Không nhận diện được lời thoại nào trong video "
-                         "(video có thể không có lời nói, hoặc chọn sai ngôn ngữ gốc).")
-    all_segs.sort(key=lambda s: s["start"])
+        raise ValueError("Không nhận diện được lời thoại nào trong video (video có thể không có lời nói, hoặc chọn sai ngôn ngữ gốc).")
+    all_segs.sort(key=lambda seg: seg["start"])
     progress(1.0, "Đã dịch xong")
     return all_segs, used
 
@@ -1269,6 +1298,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
 
 
 
