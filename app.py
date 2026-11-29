@@ -209,17 +209,18 @@ def silence_midpoints(audio_path):
 
 
 def plan_chunks(total, mids, chunk=CHUNK_SECONDS):
-    """Chia thời lượng thành các đoạn ~chunk giây, ưu tiên cắt ở chỗ im lặng."""
+    """Chia audio xấp xỉ chunk giây; ưu tiên điểm im lặng nhưng không để sai lệch dồn qua nhiều đoạn."""
     if total <= chunk * 1.4:
         return [(0.0, total)]
     cuts = []
-    k = 1
-    while k * chunk < total - chunk * 0.4:
-        target = k * chunk
-        floor = (cuts[-1] if cuts else 0.0) + 30
-        near = [m for m in mids if abs(m - target) <= 45 and m > floor]
-        cuts.append(min(near, key=lambda m: abs(m - target)) if near else float(target))
-        k += 1
+    cursor = 0.0
+    while total - cursor > chunk * 1.4:
+        target = cursor + chunk
+        near = [m for m in mids if abs(m - target) <= 45 and m > cursor + 30
+                and m < total - 30]
+        cut = min(near, key=lambda m: abs(m - target)) if near else target
+        cuts.append(float(cut))
+        cursor = float(cut)
     bounds = [0.0, *cuts, total]
     return list(zip(bounds[:-1], bounds[1:]))
 
@@ -1268,6 +1269,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 
